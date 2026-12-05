@@ -214,7 +214,7 @@ function ImportPage() {
     );
     setBusy(true);
     try {
-      const res = await categorize({ data: { descriptions: unique, categories: names } });
+      const res = await categorize({ data: { descriptions: unique.slice(0, 60), categories: names } });
       const byDesc = new Map(res.matches.map((m) => [m.description, m.category]));
       const byName = new Map(categories.map((c) => [c.name, c.id]));
       setRows((prev) =>
