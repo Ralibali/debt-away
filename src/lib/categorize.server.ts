@@ -29,6 +29,7 @@ export async function callCategorizer(
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
     body: JSON.stringify({
       model: MODEL,
+      max_tokens: 2400,
       messages: [
         { role: "system", content: SYSTEM },
         { role: "user", content: JSON.stringify({ descriptions, categories }) },

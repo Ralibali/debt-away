@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
@@ -19,7 +20,15 @@ export interface CoachResponse {
 
 export const runCoachModule = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((data: CoachRequest) => data)
+  .inputValidator((data: CoachRequest) => {
+    const shape = z.object({ module: z.enum(["leaks","budget","friction","purchase","strategy"]), force: z.boolean().optional() });
+    shape.parse(data);
+    const json = JSON.stringify(data.input);
+    if (typeof json !== "string" || new TextEncoder().encode(json).length > 24_000) {
+      throw new Error("Underlaget är för stort eller saknas.");
+    }
+    return data;
+  })
   .handler(async ({ data, context }): Promise<CoachResponse> => {
     const { sha256Hex, callCoachModel } = await import("@/lib/coach.server");
     const { supabase, userId } = context;
@@ -47,6 +56,8 @@ export const runCoachModule = createServerFn({ method: "POST" })
     const apiKey = process.env["LOVABLE_API_KEY"];
     if (!apiKey) throw new Error("AI-nyckeln saknas på servern.");
 
+    const { reserveAiRequest } = await import("@/lib/ai-budget.server");
+    await reserveAiRequest(userId);
     const payload = (await callCoachModel(data.module, data.input, apiKey)) as Json;
 
     const { error } = await supabase
