@@ -6,6 +6,7 @@
  * lista vi själva skickar med.
  */
 
+import { z } from "zod";
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
@@ -22,11 +23,14 @@ export interface CategorizeResult {
 
 export const categorizeDescriptions = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((data: CategorizeRequest) => data)
+  .inputValidator((data: CategorizeRequest) => z.object({
+    descriptions: z.array(z.string().trim().min(1).max(180)).max(60),
+    categories: z.array(z.string().trim().min(1).max(100)).max(100),
+  }).parse(data))
   .handler(async ({ data }): Promise<CategorizeResult> => {
     const { callCategorizer } = await import("@/lib/categorize.server");
     if (data.descriptions.length === 0 || data.categories.length === 0) return { matches: [] };
     const apiKey = process.env["LOVABLE_API_KEY"];
     if (!apiKey) throw new Error("AI-nyckeln saknas på servern.");
-    return callCategorizer(data.descriptions.slice(0, 60), data.categories, apiKey);
+    return callCategorizer(data.descriptions, data.categories, apiKey);
   });

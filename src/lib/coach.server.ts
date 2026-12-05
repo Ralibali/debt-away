@@ -77,6 +77,7 @@ export async function callCoachModel(
     },
     body: JSON.stringify({
       model: MODEL,
+      max_tokens: 1400,
       messages: [
         { role: "system", content: SYSTEM_PROMPTS[module] },
         { role: "user", content: JSON.stringify(input) },
