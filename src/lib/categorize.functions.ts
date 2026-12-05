@@ -27,10 +27,12 @@ export const categorizeDescriptions = createServerFn({ method: "POST" })
     descriptions: z.array(z.string().trim().min(1).max(180)).max(60),
     categories: z.array(z.string().trim().min(1).max(100)).max(100),
   }).parse(data))
-  .handler(async ({ data }): Promise<CategorizeResult> => {
+  .handler(async ({ data, context }): Promise<CategorizeResult> => {
     const { callCategorizer } = await import("@/lib/categorize.server");
     if (data.descriptions.length === 0 || data.categories.length === 0) return { matches: [] };
     const apiKey = process.env["LOVABLE_API_KEY"];
     if (!apiKey) throw new Error("AI-nyckeln saknas på servern.");
+    const { reserveAiRequest } = await import("@/lib/ai-budget.server");
+    await reserveAiRequest(context.userId);
     return callCategorizer(data.descriptions, data.categories, apiKey);
   });

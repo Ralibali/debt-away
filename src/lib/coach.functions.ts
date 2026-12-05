@@ -56,6 +56,8 @@ export const runCoachModule = createServerFn({ method: "POST" })
     const apiKey = process.env["LOVABLE_API_KEY"];
     if (!apiKey) throw new Error("AI-nyckeln saknas på servern.");
 
+    const { reserveAiRequest } = await import("@/lib/ai-budget.server");
+    await reserveAiRequest(userId);
     const payload = (await callCoachModel(data.module, data.input, apiKey)) as Json;
 
     const { error } = await supabase
