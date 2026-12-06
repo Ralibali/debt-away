@@ -1,152 +1,167 @@
-/**
- * Verifieringssvit mot facit i ögonblicksbilden 2026-08-12.
- * Producerar payoff.ts andra siffror är motorn fel, inte facit.
- */
 import { describe, expect, it } from "vitest";
-import { REFERENCE_LOANS as L, SMALL_SEVEN, SNAPSHOT_DATE } from "@/lib/seed-portfolio";
+import { REFERENCE_LOANS, SNAPSHOT_DATE } from "@/lib/seed-portfolio";
 import {
-  simulate,
+  currentMonthlyInterest,
+  effectiveRate,
   minimumPayment,
   monthlyFee,
   monthlyInterest,
-  currentMonthlyInterest,
-  type Loan,
+  simulate,
 } from "@/lib/payoff";
 
-const byId = (id: string): Loan => L.find((l) => l.id === id)!;
-const sum = (f: (l: Loan) => number, list: Loan[] = L) => list.reduce((s, l) => s + f(l), 0);
+const [first, second, revolving] = REFERENCE_LOANS;
+const totalBalance = REFERENCE_LOANS.reduce((sum, loan) => sum + loan.current_balance, 0);
+const fees = REFERENCE_LOANS.reduce((sum, loan) => sum + monthlyFee(loan), 0);
+const minimums = REFERENCE_LOANS.reduce(
+  (sum, loan) => sum + minimumPayment(loan, loan.current_balance),
+  0,
+);
 
-const totalDebt = sum((l) => l.current_balance);
-const feesTotal = sum(monthlyFee);
-const interestTotal = currentMonthlyInterest(L);
-const minsTotal = sum((l) => minimumPayment(l, l.current_balance));
-
-describe("Nuläge", () => {
-  it("total skuld 509 142 kr", () => expect(totalDebt).toBeCloseTo(509141.92, 2));
-
-  it("viktad nominell ränta 15,33 %", () => {
-    const weighted = sum((l) => l.nominal_rate * l.current_balance) / totalDebt;
-    expect(weighted).toBeCloseTo(15.33, 1);
+// All amounts below belong to the invented fixture in seed-portfolio.ts.
+describe("syntetisk portfölj", () => {
+  it("summerar kapitalet", () => {
+    expect(totalBalance).toBe(20400);
   });
 
-  it("ränta 6 503 kr/mån", () => expect(Math.round(interestTotal)).toBe(6503));
-  it("avgifter 535 kr/mån", () => expect(feesTotal).toBe(535));
-  it("ränta + avgifter 7 038 kr/mån (84 456 kr/år)", () => {
-    expect(Math.round(interestTotal + feesTotal)).toBe(7038);
-    expect(Math.round((interestTotal + feesTotal) * 12)).toBe(84456);
-  });
-  it("summa minimibetalningar ~13 470 kr/mån", () => {
-    expect(minsTotal).toBeGreaterThan(13460);
-    expect(minsTotal).toBeLessThan(13480);
-  });
-  it("därav ~6 432 kr till skulden", () =>
-    expect(Math.round(minsTotal - interestTotal - feesTotal)).toBe(6432));
-});
-
-describe("Enskilda lån", () => {
-  const brocc = byId("brocc");
-
-  it("Brocc, 4 470 kr/mån: 158 mån och 379 491 kr ränta", () => {
-    const r = simulate([brocc], 0, "baseline", SNAPSHOT_DATE);
-    expect(r.months).toBe(158);
-    expect(Math.round(r.totalInterest)).toBe(379491);
+  it("viktar räntan efter lånets saldo", () => {
+    const weightedRate = REFERENCE_LOANS.reduce(
+      (sum, loan) => sum + loan.current_balance * effectiveRate(loan),
+      0,
+    ) / totalBalance;
+    expect(weightedRate).toBeCloseTo(10.941176, 5);
   });
 
-  it("Brocc, första månaden: 3 727 kr ränta, 743 kr till skulden", () => {
-    const row = simulate([brocc], 0, "baseline", SNAPSHOT_DATE).schedule[0]!.payments["brocc"]!;
-    expect(Math.round(row.interest)).toBe(3727);
-    expect(Math.round(row.principal)).toBe(743);
+  it("summerar månadsräntan", () => {
+    expect(currentMonthlyInterest(REFERENCE_LOANS)).toBe(186);
   });
 
-  it("Brocc, +6 000 kr/mån: 39 mån och 79 234 kr ränta", () => {
-    const r = simulate([brocc], 6000, "avalanche", SNAPSHOT_DATE);
-    expect(r.months).toBe(39);
-    expect(Math.round(r.totalInterest)).toBe(79234);
+  it("summerar de fasta avgifterna", () => {
+    expect(fees).toBe(17);
   });
 
-  it("Brixo, enbart minimum: 28 mån, ~2 491 kr ränta", () => {
-    const r = simulate([byId("brixo")], 0, "baseline", SNAPSHOT_DATE);
-    expect(r.months).toBe(28);
-    expect(r.totalInterest).toBeGreaterThan(2450);
-    expect(r.totalInterest).toBeLessThan(2530);
+  it("räknar månadens och årets kostnad utan amortering", () => {
+    const monthlyCost = currentMonthlyInterest(REFERENCE_LOANS) + fees;
+    expect(monthlyCost).toBe(203);
+    expect(monthlyCost * 12).toBe(2436);
   });
 
-  it("Brixo, första månaden: 161 kr ränta av 400 kr", () => {
-    const brixo = byId("brixo");
-    expect(Math.round(monthlyInterest(brixo, brixo.current_balance))).toBe(161);
-    expect(minimumPayment(brixo, brixo.current_balance)).toBe(400);
+  it("skiljer minimibetalningar från avgifter", () => {
+    expect(minimums).toBe(1900);
+    expect(minimums + fees).toBe(1917);
   });
 
-  it("Northmill: 16,3 % utan avgift, ~24,9 % effektivt med avgiften", () => {
-    const nm = byId("northmill");
-    expect(nm.nominal_rate).toBe(16.3);
-    const withFee = ((monthlyInterest(nm, nm.current_balance) + 330) * 12 * 100) / nm.current_balance;
-    expect(withFee).toBeGreaterThan(24.6);
-    expect(withFee).toBeLessThan(25.2);
-  });
-
-  it("Northmill: ~953 kr av månadskostnaden är ränta + avgift", () => {
-    // OBS: motorn lägger avgiften OVANPÅ minimibetalningen (1 608 + 330),
-    // eftersom minimibetalningen i databasen är beloppet som går till krediten.
-    // Räknas de 330 kr in i autogirot på 1 608 kr blir 655 kr kvar till skulden.
-    const nm = byId("northmill");
-    const row = simulate([nm], 0, "baseline", SNAPSHOT_DATE).schedule[0]!.payments[nm.id]!;
-    expect(row.interest + row.fee).toBeGreaterThan(945);
-    expect(row.interest + row.fee).toBeLessThan(962);
-    expect(Math.round(1608 - row.interest - row.fee)).toBeGreaterThan(645);
-    expect(Math.round(1608 - row.interest - row.fee)).toBeLessThan(665);
+  it("räknar första månadens amortering", () => {
+    expect(minimums - currentMonthlyInterest(REFERENCE_LOANS)).toBe(1714);
+    expect(simulate(REFERENCE_LOANS, 0, "baseline", SNAPSHOT_DATE).schedule[0]!.principalPaid)
+      .toBe(1714);
   });
 });
 
-describe("Kapitalinsatsscenariot — de sju små", () => {
-  const small = L.filter((l) => SMALL_SEVEN.includes(l.id));
-  const rest = L.filter((l) => !SMALL_SEVEN.includes(l.id));
-
-  it("summa 83 185,24 kr", () =>
-    expect(sum((l) => l.current_balance, small)).toBeCloseTo(83185.24, 2));
-
-  it("kostar ~1 499 kr/mån (1 294 ränta + 205 avgifter)", () => {
-    const interest = sum((l) => monthlyInterest(l, l.current_balance), small);
-    const fees = sum(monthlyFee, small);
-    expect(Math.round(interest)).toBe(1294);
-    expect(fees).toBe(205);
-    expect(Math.round(interest + fees)).toBe(1499);
+describe("enskilda exempellån", () => {
+  it("betalar ett fast annuitetslån med beräknad slutbetalning", () => {
+    const result = simulate([first], 0, "baseline", SNAPSHOT_DATE);
+    expect(result.months).toBe(12);
+    expect(result.totalInterest).toBeCloseTo(757.50, 2);
+    expect(result.schedule.at(-1)!.totalBalance).toBe(0);
   });
 
-  it("avkastning på insats 21,6 % skattefritt", () => {
-    const cost = sum((l) => monthlyInterest(l, l.current_balance) + monthlyFee(l), small);
-    expect(((cost * 12) / sum((l) => l.current_balance, small)) * 100).toBeCloseTo(21.6, 1);
+  it("fördelar den första betalningen mellan ränta och kapital", () => {
+    const row = simulate([first], 0, "baseline", SNAPSHOT_DATE).schedule[0]!.payments[first.id]!;
+    expect(row.interest).toBe(120);
+    expect(row.principal).toBe(1000);
+    expect(row.balance).toBe(11000);
   });
 
-  it("frigör ~4 923 kr/mån i minimibetalningar", () =>
-    expect(Math.round(sum((l) => minimumPayment(l, l.current_balance), small))).toBe(4923));
-
-  it("kvar efteråt: 3 krediter, 425 957 kr", () => {
-    expect(rest).toHaveLength(3);
-    expect(sum((l) => l.current_balance, rest)).toBeCloseTo(425956.68, 2);
+  it("förkortar tiden och sänker räntan med extra amortering", () => {
+    const result = simulate([first], 600, "avalanche", SNAPSHOT_DATE);
+    expect(result.months).toBe(8);
+    expect(result.totalInterest).toBeCloseTo(502.93, 2);
   });
 
-  it("med insats och 13 470 kr/mån: skuldfri på ~40 mån", () => {
-    const restMin = sum((l) => minimumPayment(l, l.current_balance), rest);
-    const r = simulate(rest, minsTotal - restMin, "avalanche", SNAPSHOT_DATE);
-    expect(r.months).toBe(40);
-    expect(r.totalInterest).toBeLessThan(115000);
-    const monthOf = (id: string) => r.perLoan.find((p) => p.loanId === id)!.payoffMonth!;
-    expect(monthOf("nordax")).toBeLessThanOrEqual(monthOf("northmill"));
-    expect(monthOf("northmill")).toBeLessThan(monthOf("brocc"));
+  it("slutbetalar en löpande kredit med dess minimibelopp", () => {
+    const result = simulate([revolving], 0, "baseline", SNAPSHOT_DATE);
+    expect(result.months).toBe(19);
+    expect(result.totalInterest).toBeCloseTo(365.17, 2);
+    expect(minimumPayment(revolving, 5000)).toBe(300);
+    expect(minimumPayment(revolving, 1000)).toBe(150);
+    expect(minimumPayment(revolving, 20)).toBeCloseTo(20.3);
   });
 
-  it("utan insats, samma betalning mot alla tio: ~52 mån och klart dyrare", () => {
-    const withInfusion = simulate(
-      L.filter((l) => !SMALL_SEVEN.includes(l.id)),
-      minsTotal - sum((l) => minimumPayment(l, l.current_balance), rest),
-      "avalanche",
-      SNAPSHOT_DATE,
+  it("avräknar räntan från kreditens första minimibetalning", () => {
+    const row = simulate([revolving], 0, "baseline", SNAPSHOT_DATE).schedule[0]!.payments[revolving.id]!;
+    expect(row.interest).toBe(36);
+    expect(row.principal).toBe(114);
+    expect(row.fee).toBe(12);
+    expect(row.total).toBe(162);
+  });
+
+  it("visar hur en fast avgift höjer årskostnaden", () => {
+    const yearlyCostRate = (
+      monthlyInterest(revolving, revolving.current_balance) + monthlyFee(revolving)
+    ) * 12 / revolving.current_balance * 100;
+    expect(effectiveRate(revolving)).toBe(18);
+    expect(yearlyCostRate).toBe(24);
+  });
+
+  it("skiljer kostnaden från den del som minskar skulden", () => {
+    const cost = monthlyInterest(revolving, revolving.current_balance) + monthlyFee(revolving);
+    const payment = minimumPayment(revolving, revolving.current_balance) + monthlyFee(revolving);
+    expect(cost).toBe(48);
+    expect(payment - cost).toBe(114);
+  });
+});
+
+describe("syntetisk kapitalinsats", () => {
+  const paidOff = [revolving];
+  const remaining = [first, second];
+  const capital = paidOff.reduce((sum, loan) => sum + loan.current_balance, 0);
+  const cost = currentMonthlyInterest(paidOff) + paidOff.reduce((sum, loan) => sum + monthlyFee(loan), 0);
+  const freed = paidOff.reduce(
+    (sum, loan) => sum + minimumPayment(loan, loan.current_balance) + monthlyFee(loan),
+    0,
+  );
+
+  it("summerar kapitalet för den valda insatsen", () => {
+    expect(capital).toBe(2400);
+  });
+
+  it("summerar kostnaden som försvinner", () => {
+    expect(currentMonthlyInterest(paidOff)).toBe(36);
+    expect(cost).toBe(48);
+  });
+
+  it("beräknar årskostnaden i förhållande till insatsen", () => {
+    expect(cost * 12 / capital).toBeCloseTo(0.24);
+  });
+
+  it("frigör hela minimibetalningen inklusive avgift", () => {
+    expect(freed).toBe(162);
+  });
+
+  it("behåller de återstående lånen och deras kapital", () => {
+    expect(remaining).toHaveLength(2);
+    expect(remaining.reduce((sum, loan) => sum + loan.current_balance, 0)).toBe(18000);
+    expect(REFERENCE_LOANS).toHaveLength(3);
+  });
+
+  it("låter frigjort utrymme minska återbetalningstid och ränta", () => {
+    const base = simulate(remaining, 0, "avalanche", SNAPSHOT_DATE);
+    const rollover = simulate(remaining, freed, "avalanche", SNAPSHOT_DATE);
+    if (base.months === null || rollover.months === null) throw new Error("Ofullständig återbetalning");
+    expect(rollover.months).toBeLessThan(base.months);
+    expect(rollover.totalInterest).toBeLessThan(base.totalInterest);
+  });
+
+  it("jämför insats och hela portföljen med samma månadsbudget", () => {
+    const remainingMinimums = remaining.reduce(
+      (sum, loan) => sum + minimumPayment(loan, loan.current_balance) + monthlyFee(loan),
+      0,
     );
-    const without = simulate(L, 0, "avalanche", SNAPSHOT_DATE);
-    expect(without.months).toBeGreaterThanOrEqual(50);
-    expect(without.months).toBeLessThanOrEqual(54);
-    expect(without.months! - withInfusion.months!).toBeGreaterThanOrEqual(10);
-    expect(without.totalInterest - withInfusion.totalInterest).toBeGreaterThan(60000);
+    expect(remainingMinimums + freed).toBe(minimums + fees);
+    const withCapital = simulate(remaining, freed, "avalanche", SNAPSHOT_DATE);
+    const withoutCapital = simulate(REFERENCE_LOANS, 0, "avalanche", SNAPSHOT_DATE);
+    if (withCapital.months === null || withoutCapital.months === null) throw new Error("Ofullständig återbetalning");
+    expect(withCapital.months).toBeLessThan(withoutCapital.months);
+    expect(withCapital.totalInterest).toBeLessThan(withoutCapital.totalInterest);
   });
 });
